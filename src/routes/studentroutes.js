@@ -1,0 +1,22 @@
+import { Router } from 'express';
+import {
+  createStudent,
+  listStudents,
+  getStudent,
+  updateStudent,
+  setStudentStatus,
+} from '../controller/studentcontroller.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+
+const router = Router();
+
+// Only an admin can use anything in this file
+router.use(authenticate, authorize('admin'));
+
+router.post('/', createStudent);
+router.get('/', listStudents);
+router.get('/:id', getStudent);
+router.put('/:id', updateStudent);
+router.patch('/:id/status', setStudentStatus);
+
+export default router;
