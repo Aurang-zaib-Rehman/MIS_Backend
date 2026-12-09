@@ -15,6 +15,28 @@ import roomRoutes from './src/routes/roomroutes.js';
 import timetableRoutes from './src/routes/timetableRoutes.js';
 import assignmentRoutes from './src/routes/assignmentRoutes.js';
 import studentRoutes from './src/routes/studentroutes.js';
+import classSessionRoutes from './src/routes/classSessionRoutes.js';
+import attendanceRoutes from './src/routes/attendanceRoutes.js';
+import portalRoutes from './src/routes/portalRoutes.js';
+import examRoutes from './src/routes/examRoutes.js';
+import marksRoutes from './src/routes/marksRoutes.js';
+import resultsRoutes from './src/routes/resultsRoutes.js';
+import promotionRoutes from './src/routes/promotionRoutes.js';
+import feeStructureRoutes from './src/routes/feeStructureRoutes.js';
+import feeVoucherRoutes from './src/routes/feeVoucherRoutes.js';
+import feePaymentRoutes from './src/routes/feePaymentRoutes.js';
+import feeReportRoutes from './src/routes/feeReportRoutes.js';
+import staffAttendanceRoutes from './src/routes/staffAttendanceRoutes.js';
+import payrollRoutes from './src/routes/payrollRoutes.js';
+import donorRoutes from './src/routes/donorRoutes.js';
+import fundraisingRoutes from './src/routes/fundraisingRoutes.js';
+import donationRoutes from './src/routes/donationRoutes.js';
+import expenseRoutes from './src/routes/expenseRoutes.js';
+import financeReportRoutes from './src/routes/financeReportRoutes.js';
+import competitionRoutes from './src/routes/competitionRoutes.js';
+import judgingRoutes from './src/routes/judgingRoutes.js';
+import announcementRoutes from './src/routes/announcementRoutes.js';
+import calendarRoutes from './src/routes/calendarRoutes.js';
 
 
 dotenv.config();
@@ -58,7 +80,29 @@ app.use('/api/students', studentRoutes); // admin: students
 app.use('/api/enrollments', enrollmentRoutes); // admin: enrol / transfer students
 app.use('/api/assignments', assignmentRoutes); // admin: teacher-subject assignments
 app.use('/api/timetable', timetableRoutes); // admin: weekly timetable
-// Route not found
+app.use('/api/class-sessions', classSessionRoutes); // admin: dated classes
+app.use('/api/attendance', attendanceRoutes); // teacher/admin: student attendance
+app.use('/api/portal', portalRoutes); // teacher + student own views
+app.use('/api/exams', examRoutes); // admin: exams and their subjects
+app.use('/api/marks', marksRoutes); // teacher: enter and submit marks
+app.use('/api/results', resultsRoutes); // admin: verify, publish, correct results
+app.use('/api/promotions', promotionRoutes); // admin: promote / retain / graduate
+app.use('/api/fee-structures', feeStructureRoutes); // admin: fee amounts
+app.use('/api/fee-vouchers', feeVoucherRoutes); // admin: monthly fee vouchers
+app.use('/api/fee-payments', feePaymentRoutes); // admin: take payments, receipts
+app.use('/api/fee-reports', feeReportRoutes); // admin: dues, defaulters, collection
+app.use('/api/staff-attendance', staffAttendanceRoutes); // admin: staff attendance
+app.use('/api/payroll', payrollRoutes); // admin: monthly salary and salary payments
+app.use('/api/donors', donorRoutes); // admin: donors
+app.use('/api/fundraising', fundraisingRoutes); // admin: fundraising campaigns
+app.use('/api/donations', donationRoutes); // admin: donations and receipts
+app.use('/api/expenses', expenseRoutes); // admin: expenses and expense categories
+app.use('/api/finance-reports', financeReportRoutes); // admin: income, expense, monthly reports
+app.use('/api/competitions', competitionRoutes); // admin: competitions setup
+app.use('/api/judging', judgingRoutes); // teacher: judge marks
+app.use('/api/announcements', announcementRoutes); // admin: announcements
+app.use('/api/calendar', calendarRoutes); // everybody reads, admin changes
+
 app.use((req, res) => {
   res.status(404).json({
     status: 'error',

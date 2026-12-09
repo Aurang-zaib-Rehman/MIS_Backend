@@ -15,6 +15,11 @@ const UNIQUE_MESSAGES = {
     student_cnic_form_b_key: 'A student with this CNIC / Form-B already exists',
     student_enrollment_student_id_session_id_darja_id_key: 'This student already has an enrollment record in this darja for this session',
     uq_one_current_enrollment: 'This student already has a Current enrollment',
+    examination_session_id_darja_id_exam_title_key: 'This darja already has an exam with this title in this session',
+    exam_subject_exam_id_course_id_key: 'This subject is already in this exam',
+    fee_voucher_student_id_academic_month_key: 'This student already has a voucher for this month',
+    fundraising_campaign_title_key: 'A campaign with this title already exists',
+    expense_category_category_name_key: 'An expense category with this name already exists',
 };
 
 const CLASH_MESSAGES = {
