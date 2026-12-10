@@ -497,3 +497,194 @@ export async function setStudentStatus(req, res, next) {
     client.release();
   }
 }
+
+// ---------- POST /api/students/:id/account   body: { username (optional) } ----------
+// Makes a login for an existing student who has none. Only an Active student. The temporary password is shown only once.
+export async function createStudentAccount(req, res, next) {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ status: 'error', message: 'Invalid student id' });
+  const username = req.body && req.body.username;
+  if (username !== undefined && username !== null && !isValidUsername(username)) {
+    return res.status(400).json({ status: 'error', message: 'username must be 3 to 50 characters: letters, numbers, dot, dash or underscore' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const s = await client.query('SELECT student_id, admission_no, status FROM student WHERE student_id = $1 FOR UPDATE', [id]);
+    if (!s.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ status: 'error', message: 'Student not found' });
+    }
+    if (s.rows[0].status !== 'Active') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ status: 'error', message: `Only an Active student can get a login account. This student is ${s.rows[0].status}` });
+    }
+    const has = await client.query('SELECT 1 FROM user_account WHERE student_id = $1', [id]);
+    if (has.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ status: 'error', message: 'This student already has a login account' });
+    }
+    const tempPassword = generateTempPassword();
+    const hash = await bcrypt.hash(tempPassword, 12);
+    const acc = await client.query(
+      `INSERT INTO user_account (username, password_hash, role, student_id, must_change_password, created_by)
+       VALUES ($1, $2, 'student', $3, true, $4) RETURNING user_id, username, role, must_change_password`,
+      [username || s.rows[0].admission_no.toLowerCase(), hash, id, req.user.id]
+    );
+    await client.query('COMMIT');
+    await writeAudit({
+      action: 'CREATE_ACCOUNT', entityType: 'user_account', entityId: acc.rows[0].user_id, performedBy: req.user.id,
+      newValue: { username: acc.rows[0].username, role: 'student', studentId: id }, ip: req.ip,
+    });
+    res.status(201).json({
+      status: 'success',
+      message: 'Login account created. Give the temporary password to the student.',
+      data: {
+        account: {
+          userId: acc.rows[0].user_id,
+          username: acc.rows[0].username,
+          role: acc.rows[0].role,
+          mustChangePassword: acc.rows[0].must_change_password,
+          tempPassword, // shown ONLY this one time
+        },
+      },
+    });
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* ignore */
+    }
+    next(err);
+  } finally {
+    client.release();
+  }
+}
+
+// ---------- PUT /api/students/:id/guardian ----------
+// body: { fullName, relationship, contactNumber, occupation, address }  (send only what changes; the CNIC cannot be changed)
+// Brothers share one guardian record, so this changes it for all of them. The answer says how many other students are affected.
+export async function updateStudentGuardian(req, res, next) {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ status: 'error', message: 'Invalid student id' });
+  const b = req.body || {};
+  if (b.guardianCnic !== undefined) {
+    return res.status(400).json({ status: 'error', message: 'The guardian CNIC cannot be changed. Use "change guardian" to link a different guardian' });
+  }
+  const errors = [];
+  const v = {};
+  if (b.fullName !== undefined) {
+    const s = typeof b.fullName === 'string' ? b.fullName.trim() : '';
+    if (s.length < 2 || s.length > 150) errors.push('fullName must be 2 to 150 characters');
+    else v.full_name = s;
+  }
+  if (b.relationship !== undefined) {
+    const s = typeof b.relationship === 'string' ? b.relationship.trim() : '';
+    if (s.length < 1 || s.length > 50) errors.push('relationship must be 1 to 50 characters');
+    else v.relationship = s;
+  }
+  if (b.contactNumber !== undefined) {
+    if (!isValidPhone(b.contactNumber)) errors.push('contactNumber is not a valid phone number');
+    else v.contact_number = b.contactNumber.trim();
+  }
+  optionalText(b, 'occupation', 'occupation', 100, errors, v);
+  optionalText(b, 'address', 'address', 500, errors, v);
+  if (!errors.length && !Object.keys(v).length) errors.push('Send at least one field to change');
+  if (errors.length) return res.status(400).json({ status: 'error', message: 'Validation failed', errors });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const st = await client.query('SELECT guardian_id FROM student WHERE student_id = $1', [id]);
+    if (!st.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ status: 'error', message: 'Student not found' });
+    }
+    const gid = st.rows[0].guardian_id;
+    const cols = Object.keys(v);
+    const old = await client.query(`SELECT ${cols.join(', ')} FROM guardian WHERE guardian_id = $1 FOR UPDATE`, [gid]);
+    await client.query(`UPDATE guardian SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} WHERE guardian_id = $1`, [gid, ...cols.map((c) => v[c])]);
+    const sib = await client.query('SELECT COUNT(*)::int AS n FROM student WHERE guardian_id = $1 AND student_id <> $2', [gid, id]);
+    const student = await fetchStudent(client, id);
+    await client.query('COMMIT');
+    await writeAudit({
+      action: 'UPDATE_GUARDIAN', entityType: 'guardian', entityId: gid, performedBy: req.user.id,
+      oldValue: old.rows[0], newValue: { ...v, viaStudentId: id, otherStudentsAffected: sib.rows[0].n }, ip: req.ip,
+    });
+    res.json({
+      status: 'success',
+      message: sib.rows[0].n ? `Guardian updated. This guardian is also linked to ${sib.rows[0].n} other student(s)` : 'Guardian updated',
+      data: { student, otherStudentsAffected: sib.rows[0].n },
+    });
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* ignore */
+    }
+    next(err);
+  } finally {
+    client.release();
+  }
+}
+
+// ---------- POST /api/students/:id/change-guardian ----------
+// body: { guardian: { guardianCnic, fullName, relationship, contactNumber, occupation, address } }
+// Links the student to a different guardian. If that CNIC already exists, the existing guardian is used (its details stay as they are).
+// The old guardian record stays in the database for the other students and for history.
+export async function changeStudentGuardian(req, res, next) {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ status: 'error', message: 'Invalid student id' });
+  const g = validateGuardian(req.body && req.body.guardian);
+  if (g.errors.length) return res.status(400).json({ status: 'error', message: 'Validation failed', errors: g.errors });
+  const gv = g.v;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const st = await client.query('SELECT guardian_id FROM student WHERE student_id = $1 FOR UPDATE', [id]);
+    if (!st.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ status: 'error', message: 'Student not found' });
+    }
+    const oldGid = st.rows[0].guardian_id;
+    const found = await client.query('SELECT guardian_id FROM guardian WHERE guardian_cnic = $1', [gv.guardian_cnic]);
+    let newGid;
+    let reused = false;
+    if (found.rows[0]) {
+      newGid = found.rows[0].guardian_id;
+      reused = true;
+    } else {
+      const ins = await client.query(
+        `INSERT INTO guardian (guardian_cnic, full_name, relationship, contact_number, occupation, address)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING guardian_id`,
+        [gv.guardian_cnic, gv.full_name, gv.relationship, gv.contact_number, gv.occupation ?? null, gv.address ?? null]
+      );
+      newGid = ins.rows[0].guardian_id;
+    }
+    if (newGid === oldGid) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ status: 'error', message: 'This student is already linked to this guardian' });
+    }
+    await client.query('UPDATE student SET guardian_id = $2 WHERE student_id = $1', [id, newGid]);
+    const student = await fetchStudent(client, id);
+    await client.query('COMMIT');
+    await writeAudit({
+      action: 'CHANGE_GUARDIAN', entityType: 'student', entityId: id, performedBy: req.user.id,
+      oldValue: { guardianId: oldGid }, newValue: { guardianId: newGid, guardianReused: reused }, ip: req.ip,
+    });
+    res.json({
+      status: 'success',
+      message: reused ? 'Student linked to the existing guardian with this CNIC' : 'New guardian created and linked to the student',
+      data: { student, guardianReused: reused },
+    });
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* ignore */
+    }
+    next(err);
+  } finally {
+    client.release();
+  }
+}

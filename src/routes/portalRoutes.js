@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { myAnnouncements } from '../controller/announcementController.js';
+import { teacherDashboard, studentDashboard } from '../controller/portalDashboardController.js';
 import {
   teacherProfile,
   teacherSubjects,
@@ -23,6 +24,7 @@ router.use(authenticate);
 
 // Teacher portal (only the teacher's own data)
 router.get('/teacher/profile', authorize('teacher'), teacherProfile);
+router.get('/teacher/dashboard', authorize('teacher'), teacherDashboard);
 router.get('/teacher/subjects', authorize('teacher'), teacherSubjects);
 router.get('/teacher/timetable', authorize('teacher'), teacherTimetable);
 router.get('/teacher/subjects/:courseId/students', authorize('teacher'), teacherSubjectStudents);
@@ -32,6 +34,7 @@ router.get('/teacher/announcements', authorize('teacher'), myAnnouncements);
 
 // Student portal (only the student's own data)
 router.get('/student/profile', authorize('student'), studentProfile);
+router.get('/student/dashboard', authorize('student'), studentDashboard);
 router.get('/student/subjects', authorize('student'), studentSubjects);
 router.get('/student/timetable', authorize('student'), studentTimetable);
 router.get('/student/attendance', authorize('student'), studentAttendance);

@@ -1,10 +1,14 @@
 import { Router } from 'express';
+
 import {
   createStudent,
   listStudents,
   getStudent,
   updateStudent,
   setStudentStatus,
+  createStudentAccount,
+  updateStudentGuardian,
+  changeStudentGuardian,
 } from '../controller/studentcontroller.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 
@@ -18,5 +22,8 @@ router.get('/', listStudents);
 router.get('/:id', getStudent);
 router.put('/:id', updateStudent);
 router.patch('/:id/status', setStudentStatus);
+router.post('/:id/account', createStudentAccount);
+router.put('/:id/guardian', updateStudentGuardian);
+router.post('/:id/change-guardian', changeStudentGuardian);
 
 export default router;

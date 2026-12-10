@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import pool from './src/config/db.js';
+import { authenticate, authorize } from './src/middleware/auth.js';
 import departmentRoutes from './src/routes/departmentroutes.js';
 import sessionRoutes from './src/routes/sessionroutes.js';
 import authRoutes from './src/routes/authroutes.js';
@@ -37,14 +38,32 @@ import competitionRoutes from './src/routes/competitionRoutes.js';
 import judgingRoutes from './src/routes/judgingRoutes.js';
 import announcementRoutes from './src/routes/announcementRoutes.js';
 import calendarRoutes from './src/routes/calendarRoutes.js';
+import exitRoutes from './src/routes/exitRoutes.js';
+import dashboardRoutes from './src/routes/dashboardRoutes.js';
+import reportRoutes from './src/routes/reportRoutes.js';
 
 
 dotenv.config();
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by'); // do not tell everybody we use Express
+
+// CORS: in .env put CORS_ORIGIN=http://localhost:5173 (several addresses separated by commas).
+// If it is empty, every address is allowed (fine only while you are developing).
+const corsOrigins = (process.env.CORS_ORIGIN || '').split(',').map((o) => o.trim()).filter(Boolean);
+app.use(cors({ origin: corsOrigins.length ? corsOrigins : true }));
+
+// Safe headers on every answer. API answers are never saved by the browser (they hold private data).
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+app.use(express.json({ limit: '100kb' }));
 
 // Is the server alive?
 app.get('/api/health', (req, res) => {
@@ -52,7 +71,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // Can the server reach the database?
-app.get('/api/db-test', async (req, res, next) => {
+app.get('/api/db-test', authenticate, authorize('admin'), async (req, res, next) => {
   try {
     const info = await pool.query(
       'SELECT current_database() AS database, current_user AS db_user, now() AS server_time'
@@ -102,6 +121,9 @@ app.use('/api/competitions', competitionRoutes); // admin: competitions setup
 app.use('/api/judging', judgingRoutes); // teacher: judge marks
 app.use('/api/announcements', announcementRoutes); // admin: announcements
 app.use('/api/calendar', calendarRoutes); // everybody reads, admin changes
+app.use('/api/exit-records', exitRoutes); // admin only
+app.use('/api/dashboard', dashboardRoutes); // admin only
+app.use('/api/reports', reportRoutes); // admin only
 
 app.use((req, res) => {
   res.status(404).json({
@@ -111,7 +133,15 @@ app.use((req, res) => {
 });
 
 // One place that handles all errors
+// One place that handles all errors
 app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ status: 'error', message: 'Request body is not valid JSON' });
+  }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ status: 'error', message: 'Request body is too large' });
+  }
+
   const mapped = mapDbError(err);
   if (mapped) {
     return res.status(mapped.status).json({ status: 'error', message: mapped.message });
