@@ -7,6 +7,9 @@ import {
   isValidPhone,
   isValidDate,
   isValidUsername,
+  isValidEmail,
+  deriveUsernameFromEmail,
+  resolveUniqueUsername,
   generateTempPassword,
   getPagination,
 } from '../utils/helper.js';
@@ -36,6 +39,7 @@ function formatStaff(r) {
       ? {
           userId: r.user_id,
           username: r.username,
+          email: r.email,
           isActive: r.account_active,
           mustChangePassword: r.must_change_password,
           lastLoginAt: r.last_login_at,
@@ -112,27 +116,36 @@ function validateStaff(body, partial) {
   return { errors, v };
 }
 
-// Makes a teacher login account inside an open transaction. Returns the temporary password.
-async function insertTeacherAccount(client, staffId, username, createdBy) {
-  const finalUsername = username || `teacher${staffId}`;
-  const tempPassword = generateTempPassword();
-  const hash = await bcrypt.hash(tempPassword, 12);
+// Makes a teacher login account inside an open transaction. Returns tempPassword if auto-generated.
+async function insertTeacherAccount(client, staffId, { email, password, username }, createdBy) {
+  const cleanEmail = email.trim().toLowerCase();
+  const finalUsername = username
+    ? username.trim()
+    : await resolveUniqueUsername(client, deriveUsernameFromEmail(cleanEmail, `teacher${staffId}`));
+
+  const generated = !password;
+  const plainPassword = generated ? generateTempPassword() : password;
+  const hash = await bcrypt.hash(plainPassword, 12);
 
   const { rows } = await client.query(
     `INSERT INTO user_account
-       (username, password_hash, role, staff_id, must_change_password, created_by)
-     VALUES ($1, $2, 'teacher', $3, true, $4)
-     RETURNING user_id, username, role, must_change_password`,
-    [finalUsername, hash, staffId, createdBy]
+       (username, email, password_hash, role, staff_id, must_change_password, created_by)
+     VALUES ($1, $2, $3, 'teacher', $4, true, $5)
+     RETURNING user_id, username, email, role, must_change_password`,
+    [finalUsername, cleanEmail, hash, staffId, createdBy]
   );
 
-  return {
+  const account = {
     userId: rows[0].user_id,
     username: rows[0].username,
+    email: rows[0].email,
     role: rows[0].role,
     mustChangePassword: rows[0].must_change_password,
-    tempPassword, // shown ONLY this one time
   };
+  if (generated) {
+    account.tempPassword = plainPassword; // shown ONLY this one time
+  }
+  return account;
 }
 
 async function rollback(client) {
@@ -150,6 +163,16 @@ export async function createStaff(req, res, next) {
 
   const createAccount = body.createAccount === undefined ? true : body.createAccount;
   if (typeof createAccount !== 'boolean') errors.push('createAccount must be true or false');
+  if (createAccount) {
+    if (!isValidEmail(body.email)) {
+      errors.push('A valid email is required when creating a login account');
+    }
+    if (body.password !== undefined && body.password !== null && body.password !== '') {
+      if (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 128) {
+        errors.push('password must be 8 to 128 characters');
+      }
+    }
+  }
   if (body.username !== undefined && body.username !== null && !isValidUsername(body.username)) {
     errors.push('username must be 3 to 50 characters: letters, numbers, dot, dash or underscore');
   }
@@ -181,7 +204,16 @@ export async function createStaff(req, res, next) {
 
     let account = null;
     if (createAccount) {
-      account = await insertTeacherAccount(client, staff.staff_id, body.username, req.user.id);
+      account = await insertTeacherAccount(
+        client,
+        staff.staff_id,
+        {
+          email: body.email,
+          password: body.password || null,
+          username: body.username || null,
+        },
+        req.user.id
+      );
     }
 
     await client.query('COMMIT');
@@ -200,7 +232,7 @@ export async function createStaff(req, res, next) {
         entityType: 'user_account',
         entityId: account.userId,
         performedBy: req.user.id,
-        newValue: { username: account.username, role: account.role, staffId: staff.staff_id },
+        newValue: { username: account.username, email: account.email, role: account.role, staffId: staff.staff_id },
         ip: req.ip,
       });
     }
@@ -208,7 +240,9 @@ export async function createStaff(req, res, next) {
     res.status(201).json({
       status: 'success',
       message: account
-        ? 'Staff member and login account created. Give the temporary password to the teacher.'
+        ? account.tempPassword
+          ? 'Staff member and login account created. Give the temporary password to the teacher.'
+          : 'Staff member and login account created.'
         : 'Staff member created (no login account).',
       data: { staff: formatStaff(staff), account },
     });
@@ -257,7 +291,7 @@ export async function listStaff(req, res, next) {
     const { rows } = await pool.query(
       `SELECT s.staff_id, s.full_name, s.cnic, s.contact_number, s.designation,
               s.basic_salary, s.hire_date, s.qualification, s.address, s.status,
-              u.user_id, u.username, u.is_active AS account_active,
+              u.user_id, u.username, u.email, u.is_active AS account_active,
               u.must_change_password, u.last_login_at
          FROM staff s
          LEFT JOIN user_account u ON u.staff_id = s.staff_id
@@ -291,7 +325,7 @@ export async function getStaff(req, res, next) {
     const { rows } = await pool.query(
       `SELECT s.staff_id, s.full_name, s.cnic, s.contact_number, s.designation,
               s.basic_salary, s.hire_date, s.qualification, s.address, s.status,
-              u.user_id, u.username, u.is_active AS account_active,
+              u.user_id, u.username, u.email, u.is_active AS account_active,
               u.must_change_password, u.last_login_at
          FROM staff s
          LEFT JOIN user_account u ON u.staff_id = s.staff_id
@@ -434,7 +468,21 @@ export async function createStaffAccount(req, res, next) {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ status: 'error', message: 'Invalid staff id' });
 
-  const username = req.body && req.body.username;
+  const { email, password, username } = req.body || {};
+  if (!isValidEmail(email)) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'A valid email address is required',
+    });
+  }
+  if (password !== undefined && password !== null && password !== '') {
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'password must be 8 to 128 characters',
+      });
+    }
+  }
   if (username !== undefined && username !== null && !isValidUsername(username)) {
     return res.status(400).json({
       status: 'error',
@@ -458,7 +506,16 @@ export async function createStaffAccount(req, res, next) {
         .json({ status: 'error', message: 'Only an Active staff member can get a login account' });
     }
 
-    const account = await insertTeacherAccount(client, id, username || null, req.user.id);
+    const account = await insertTeacherAccount(
+      client,
+      id,
+      {
+        email,
+        password: password || null,
+        username: username || null,
+      },
+      req.user.id
+    );
     await client.query('COMMIT');
 
     await writeAudit({
@@ -466,13 +523,15 @@ export async function createStaffAccount(req, res, next) {
       entityType: 'user_account',
       entityId: account.userId,
       performedBy: req.user.id,
-      newValue: { username: account.username, role: account.role, staffId: id },
+      newValue: { username: account.username, email: account.email, role: account.role, staffId: id },
       ip: req.ip,
     });
 
     res.status(201).json({
       status: 'success',
-      message: 'Login account created. Give the temporary password to the teacher.',
+      message: account.tempPassword
+        ? 'Login account created. Give the temporary password to the teacher.'
+        : 'Login account created.',
       data: { account },
     });
   } catch (err) {

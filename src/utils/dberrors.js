@@ -3,6 +3,7 @@
 const UNIQUE_MESSAGES = {
     staff_cnic_key: 'A staff member with this CNIC already exists',
     uq_user_username_ci: 'This username is already taken',
+    uq_user_email_ci: 'An account with this email already exists',
     user_account_staff_id_key: 'This staff member already has a login account',
     user_account_student_id_key: 'This student already has a login account',
     department_department_name_key: 'A department with this name already exists',

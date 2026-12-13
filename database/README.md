@@ -8,10 +8,11 @@ This directory contains the reproducible PostgreSQL setup scripts for the **Madr
 
 ```text
 Backend/database/
-├── 01_create_database.sql          # Step 1: Creates the "Madrassa" database (UTF8)
-├── 02_create_schema_and_tables.sql # Step 2: Extension, 38 tables, 4 sequences, 7 triggers, 5 views
-├── 03_seed_initial_data.sql        # Step 3: Initial admin account (user_account) & baseline expense categories
-└── README.md                       # Setup and verification guide
+├── 01_create_database.sql             # Step 1: Creates the "Madrassa" database (UTF8)
+├── 02_create_schema_and_tables.sql    # Step 2: Extension, 38 tables, 4 sequences, 7 triggers, 5 views
+├── 03_seed_initial_data.sql           # Step 3: Initial admin account (user_account) & baseline expense categories
+├── 04_add_email_to_user_account.sql   # Migration: Idempotent upgrade adding user_account.email on existing DBs
+└── README.md                          # Setup and verification guide
 ```
 
 ---
@@ -58,15 +59,26 @@ psql -U postgres -d Madrassa -f 03_seed_initial_data.sql
 4. **Step 3 — Seed Initial Data:**
    - In the same `Madrassa` Query Tool, open and execute `03_seed_initial_data.sql` (`F5`).
 
+### Upgrading an Existing Database (Without Dropping Tables)
+
+If your local `Madrassa` database was created **before** `user_account.email` was added, run the idempotent migration script below instead of recreating the database:
+
+```powershell
+psql -U postgres -d Madrassa -f 04_add_email_to_user_account.sql
+```
+
+*(In pgAdmin 4, open the `Madrassa` Query Tool and execute `04_add_email_to_user_account.sql`.)*
+This adds `email VARCHAR(150) NOT NULL`, backfills existing rows with `lower(username) || '@madrassa.edu.pk'` (so `admin` becomes `admin@madrassa.edu.pk`), and creates the `uq_user_email_ci` unique index safely.
+
 ### Alternative / Additional Admin Creation via Node CLI
 
 You can create additional admin accounts at any time from `Backend/`:
 
 ```powershell
 cd F:\FYP\Project\Madrassa-MIS\Backend
-node Createadmin/admin.js <username> <password>
+node Createadmin/admin.js <email> <password> [username]
 ```
-*(Requires username >= 3 chars and password >= 8 chars; hashes with `bcryptjs` at 12 rounds.)*
+*(Requires a valid email address and password >= 8 chars; `username` is optional and auto-derived from the email prefix if omitted. Passwords are hashed with `bcryptjs` at 12 rounds.)*
 
 ---
 

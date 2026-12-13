@@ -108,6 +108,7 @@ CREATE INDEX idx_student_status     ON student(status);
 CREATE TABLE user_account (
     user_id                INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     username               VARCHAR(50) NOT NULL,
+    email                  VARCHAR(150) NOT NULL,
     password_hash          TEXT NOT NULL,                    -- bcrypt hash, never plain text
     role                   VARCHAR(10) NOT NULL CHECK (role IN ('admin','teacher','student')),
     staff_id               INT UNIQUE REFERENCES staff(staff_id),
@@ -127,6 +128,7 @@ CREATE TABLE user_account (
     )
 );
 CREATE UNIQUE INDEX uq_user_username_ci ON user_account (lower(username));
+CREATE UNIQUE INDEX uq_user_email_ci ON user_account (lower(email));
 
 -- =====================================================================
 -- 4. ACADEMIC STRUCTURE

@@ -7,6 +7,9 @@ import {
   isValidPhone,
   isValidDate,
   isValidUsername,
+  isValidEmail,
+  deriveUsernameFromEmail,
+  resolveUniqueUsername,
   generateTempPassword,
   getPagination,
 } from '../utils/helper.js';
@@ -21,7 +24,7 @@ const SELECT_STUDENT = `
          s.department_id, dep.department_name,
          g.guardian_id, g.guardian_cnic, g.full_name AS guardian_name,
          g.relationship, g.contact_number AS guardian_contact,
-         u.user_id, u.username, u.is_active AS account_active,
+         u.user_id, u.username, u.email, u.is_active AS account_active,
          u.must_change_password, u.last_login_at
     FROM student s
     JOIN department dep ON dep.department_id = s.department_id
@@ -55,6 +58,7 @@ function format(r) {
       ? {
           userId: r.user_id,
           username: r.username,
+          email: r.email,
           isActive: r.account_active,
           mustChangePassword: r.must_change_password,
           lastLoginAt: r.last_login_at,
@@ -187,6 +191,16 @@ export async function createStudent(req, res, next) {
 
   const createAccount = body.createAccount === undefined ? true : body.createAccount;
   if (typeof createAccount !== 'boolean') errors.push('createAccount must be true or false');
+  if (createAccount) {
+    if (!isValidEmail(body.email)) {
+      errors.push('A valid email is required when creating a login account');
+    }
+    if (body.password !== undefined && body.password !== null && body.password !== '') {
+      if (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 128) {
+        errors.push('password must be 8 to 128 characters');
+      }
+    }
+  }
   if (body.username !== undefined && body.username !== null && !isValidUsername(body.username)) {
     errors.push('username must be 3 to 50 characters: letters, numbers, dot, dash or underscore');
   }
@@ -233,22 +247,32 @@ export async function createStudent(req, res, next) {
     // 3) Login account
     let account = null;
     if (createAccount) {
-      const tempPassword = generateTempPassword();
-      const hash = await bcrypt.hash(tempPassword, 12);
-      const username = body.username || sv.admission_no.toLowerCase();
+      const cleanEmail = body.email.trim().toLowerCase();
+      const generated = !body.password;
+      const plainPassword = generated ? generateTempPassword() : body.password;
+      const hash = await bcrypt.hash(plainPassword, 12);
+      const baseUsername = sv.admission_no
+        ? sv.admission_no.toLowerCase()
+        : deriveUsernameFromEmail(cleanEmail, `student${studentId}`);
+      const username = body.username
+        ? body.username.trim()
+        : await resolveUniqueUsername(client, baseUsername);
       const acc = await client.query(
-        `INSERT INTO user_account (username, password_hash, role, student_id, must_change_password, created_by)
-         VALUES ($1, $2, 'student', $3, true, $4)
-         RETURNING user_id, username, role, must_change_password`,
-        [username, hash, studentId, req.user.id]
+        `INSERT INTO user_account (username, email, password_hash, role, student_id, must_change_password, created_by)
+         VALUES ($1, $2, $3, 'student', $4, true, $5)
+         RETURNING user_id, username, email, role, must_change_password`,
+        [username, cleanEmail, hash, studentId, req.user.id]
       );
       account = {
         userId: acc.rows[0].user_id,
         username: acc.rows[0].username,
+        email: acc.rows[0].email,
         role: acc.rows[0].role,
         mustChangePassword: acc.rows[0].must_change_password,
-        tempPassword, // shown ONLY this one time
       };
+      if (generated) {
+        account.tempPassword = plainPassword; // shown ONLY this one time
+      }
     }
 
     const student = await fetchStudent(client, studentId);
@@ -268,7 +292,7 @@ export async function createStudent(req, res, next) {
         entityType: 'user_account',
         entityId: account.userId,
         performedBy: req.user.id,
-        newValue: { username: account.username, role: 'student', studentId },
+        newValue: { username: account.username, email: account.email, role: 'student', studentId },
         ip: req.ip,
       });
     }
@@ -276,7 +300,9 @@ export async function createStudent(req, res, next) {
     res.status(201).json({
       status: 'success',
       message: account
-        ? 'Student and login account created. Give the temporary password to the student.'
+        ? account.tempPassword
+          ? 'Student and login account created. Give the temporary password to the student.'
+          : 'Student and login account created.'
         : 'Student created (no login account).',
       data: { student, guardianReused, account },
     });
@@ -498,12 +524,21 @@ export async function setStudentStatus(req, res, next) {
   }
 }
 
-// ---------- POST /api/students/:id/account   body: { username (optional) } ----------
-// Makes a login for an existing student who has none. Only an Active student. The temporary password is shown only once.
+// ---------- POST /api/students/:id/account   body: { email, password (optional), username (optional) } ----------
+// Makes a login for an existing student who has none. Only an Active student. A generated temporary password is shown only once.
 export async function createStudentAccount(req, res, next) {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ status: 'error', message: 'Invalid student id' });
-  const username = req.body && req.body.username;
+
+  const { email, password, username } = req.body || {};
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ status: 'error', message: 'A valid email address is required' });
+  }
+  if (password !== undefined && password !== null && password !== '') {
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      return res.status(400).json({ status: 'error', message: 'password must be 8 to 128 characters' });
+    }
+  }
   if (username !== undefined && username !== null && !isValidUsername(username)) {
     return res.status(400).json({ status: 'error', message: 'username must be 3 to 50 characters: letters, numbers, dot, dash or underscore' });
   }
@@ -524,30 +559,44 @@ export async function createStudentAccount(req, res, next) {
       await client.query('ROLLBACK');
       return res.status(409).json({ status: 'error', message: 'This student already has a login account' });
     }
-    const tempPassword = generateTempPassword();
-    const hash = await bcrypt.hash(tempPassword, 12);
+
+    const cleanEmail = email.trim().toLowerCase();
+    const generated = !password;
+    const plainPassword = generated ? generateTempPassword() : password;
+    const hash = await bcrypt.hash(plainPassword, 12);
+    const baseUsername = s.rows[0].admission_no
+      ? s.rows[0].admission_no.toLowerCase()
+      : deriveUsernameFromEmail(cleanEmail, `student${id}`);
+    const finalUsername = username
+      ? username.trim()
+      : await resolveUniqueUsername(client, baseUsername);
+
     const acc = await client.query(
-      `INSERT INTO user_account (username, password_hash, role, student_id, must_change_password, created_by)
-       VALUES ($1, $2, 'student', $3, true, $4) RETURNING user_id, username, role, must_change_password`,
-      [username || s.rows[0].admission_no.toLowerCase(), hash, id, req.user.id]
+      `INSERT INTO user_account (username, email, password_hash, role, student_id, must_change_password, created_by)
+       VALUES ($1, $2, $3, 'student', $4, true, $5) RETURNING user_id, username, email, role, must_change_password`,
+      [finalUsername, cleanEmail, hash, id, req.user.id]
     );
     await client.query('COMMIT');
     await writeAudit({
       action: 'CREATE_ACCOUNT', entityType: 'user_account', entityId: acc.rows[0].user_id, performedBy: req.user.id,
-      newValue: { username: acc.rows[0].username, role: 'student', studentId: id }, ip: req.ip,
+      newValue: { username: acc.rows[0].username, email: acc.rows[0].email, role: 'student', studentId: id }, ip: req.ip,
     });
+    const account = {
+      userId: acc.rows[0].user_id,
+      username: acc.rows[0].username,
+      email: acc.rows[0].email,
+      role: acc.rows[0].role,
+      mustChangePassword: acc.rows[0].must_change_password,
+    };
+    if (generated) {
+      account.tempPassword = plainPassword; // shown ONLY this one time
+    }
     res.status(201).json({
       status: 'success',
-      message: 'Login account created. Give the temporary password to the student.',
-      data: {
-        account: {
-          userId: acc.rows[0].user_id,
-          username: acc.rows[0].username,
-          role: acc.rows[0].role,
-          mustChangePassword: acc.rows[0].must_change_password,
-          tempPassword, // shown ONLY this one time
-        },
-      },
+      message: generated
+        ? 'Login account created. Give the temporary password to the student.'
+        : 'Login account created.',
+      data: { account },
     });
   } catch (err) {
     try {

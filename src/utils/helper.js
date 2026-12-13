@@ -30,6 +30,42 @@ export function isValidUsername(value) {
   return typeof value === 'string' && /^[A-Za-z0-9._-]{3,50}$/.test(value);
 }
 
+export function isValidEmail(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 150 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
+}
+
+// Derives a safe [A-Za-z0-9._-]{3,50} username from an email prefix (with fallback).
+export function deriveUsernameFromEmail(email, fallback = 'user') {
+  const localPart = typeof email === 'string' ? email.trim().toLowerCase().split('@')[0] || '' : '';
+  const cleaned = localPart
+    .replace(/[^a-z0-9._-]+/g, '.')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 42);
+  if (cleaned.length >= 3) return cleaned;
+  const safeFallback = String(fallback || 'user')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '')
+    .slice(0, 42);
+  return safeFallback.length >= 3 ? safeFallback : `user_${Date.now().toString(36)}`;
+}
+
+// Ensures an auto-derived username does not collide with an existing user_account row.
+export async function resolveUniqueUsername(db, baseUsername) {
+  const base = String(baseUsername).slice(0, 42);
+  let candidate = base;
+  for (let suffix = 2; suffix <= 100; suffix++) {
+    const { rows } = await db.query(
+      'SELECT 1 FROM user_account WHERE lower(username) = lower($1)',
+      [candidate]
+    );
+    if (rows.length === 0) return candidate;
+    candidate = `${base}_${suffix}`;
+  }
+  return `${base.slice(0, 36)}_${Date.now().toString(36)}`;
+}
+
 // Random temporary password: 8 letters + 2 digits, mixed up. No confusing letters (I, l, O, 0, 1).
 export function generateTempPassword() {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

@@ -2,18 +2,19 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import pool from '../config/db.js';
 import { writeAudit } from '../audit/audit.js';
+import { isValidEmail } from '../utils/helper.js';
 
 const MAX_FAILED_ATTEMPTS = 5; // wrong passwords before lock
 const LOCK_MINUTES = 15; // how long the lock lasts
 
-// Used when the username does not exist, so the reply takes the same time as a real user
+// Used when the email does not exist, so the reply takes the same time as a real user
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 12);
 
-const INVALID_LOGIN = { status: 'error', message: 'Invalid username or password' };
+const INVALID_LOGIN = { status: 'error', message: 'Invalid email or password' };
 
 async function getUserProfile(userId) {
   const { rows } = await pool.query(
-    `SELECT u.user_id, u.username, u.role, u.staff_id, u.student_id,
+    `SELECT u.user_id, u.username, u.email, u.role, u.staff_id, u.student_id,
             u.must_change_password, u.last_login_at,
             COALESCE(s.full_name, st.full_name) AS full_name
        FROM user_account u
@@ -27,6 +28,7 @@ async function getUserProfile(userId) {
   return {
     id: u.user_id,
     username: u.username,
+    email: u.email,
     role: u.role,
     fullName: u.full_name,
     staffId: u.staff_id,
@@ -39,39 +41,42 @@ async function getUserProfile(userId) {
 // POST /api/auth/login
 export async function login(req, res, next) {
   try {
-    const { username, password } = req.body || {};
+    const { email, password } = req.body || {};
 
     if (
-      typeof username !== 'string' ||
+      typeof email !== 'string' ||
       typeof password !== 'string' ||
-      !username.trim() ||
+      !email.trim() ||
       !password
     ) {
       return res
         .status(400)
-        .json({ status: 'error', message: 'Username and password are required' });
+        .json({ status: 'error', message: 'Email and password are required' });
     }
-    if (username.length > 50 || password.length > 128) {
-      return res.status(400).json({ status: 'error', message: 'Username or password too long' });
+    if (email.trim().length > 150 || password.length > 128) {
+      return res.status(400).json({ status: 'error', message: 'Email or password too long' });
     }
 
-    const cleanUsername = username.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      return res.status(400).json({ status: 'error', message: 'Please enter a valid email address' });
+    }
 
     const { rows } = await pool.query(
-      `SELECT user_id, username, password_hash, role, is_active, locked_until
+      `SELECT user_id, username, email, password_hash, role, is_active, locked_until
          FROM user_account
-        WHERE lower(username) = lower($1)`,
-      [cleanUsername]
+        WHERE lower(email) = lower($1)`,
+      [cleanEmail]
     );
     const user = rows[0];
 
-    // 1) Unknown username
+    // 1) Unknown email
     if (!user) {
       await bcrypt.compare(password, DUMMY_HASH);
       await writeAudit({
         action: 'LOGIN_FAILED',
         entityType: 'user_account',
-        newValue: { username: cleanUsername, reason: 'unknown username' },
+        newValue: { email: cleanEmail, reason: 'unknown email' },
         ip: req.ip,
       });
       return res.status(401).json(INVALID_LOGIN);
@@ -85,7 +90,7 @@ export async function login(req, res, next) {
         entityType: 'user_account',
         entityId: user.user_id,
         performedBy: user.user_id,
-        newValue: { reason: 'account locked' },
+        newValue: { email: cleanEmail, reason: 'account locked' },
         ip: req.ip,
       });
       return res.status(423).json({
@@ -116,7 +121,7 @@ export async function login(req, res, next) {
         entityType: 'user_account',
         entityId: user.user_id,
         performedBy: user.user_id,
-        newValue: { reason: 'wrong password', locked: nowLocked },
+        newValue: { email: cleanEmail, reason: 'wrong password', locked: nowLocked },
         ip: req.ip,
       });
 
@@ -136,7 +141,7 @@ export async function login(req, res, next) {
         entityType: 'user_account',
         entityId: user.user_id,
         performedBy: user.user_id,
-        newValue: { reason: 'account deactivated' },
+        newValue: { email: cleanEmail, reason: 'account deactivated' },
         ip: req.ip,
       });
       return res
@@ -161,6 +166,7 @@ export async function login(req, res, next) {
       entityType: 'user_account',
       entityId: user.user_id,
       performedBy: user.user_id,
+      newValue: { email: user.email },
       ip: req.ip,
     });
 

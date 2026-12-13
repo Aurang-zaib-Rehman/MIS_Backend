@@ -23,7 +23,7 @@ export async function authenticate(req, res, next) {
 
     // Look in the database every time, so a deactivated account stops working at once
     const { rows } = await pool.query(
-      `SELECT user_id, username, role, staff_id, student_id, is_active, must_change_password
+      `SELECT user_id, username, email, role, staff_id, student_id, is_active, must_change_password
          FROM user_account
         WHERE user_id = $1`,
       [payload.sub]
@@ -44,6 +44,7 @@ export async function authenticate(req, res, next) {
     req.user = {
       id: user.user_id,
       username: user.username,
+      email: user.email,
       role: user.role,
       staffId: user.staff_id,
       studentId: user.student_id,
