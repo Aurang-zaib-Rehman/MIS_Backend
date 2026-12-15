@@ -63,7 +63,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '250kb' }));
 
 // Is the server alive?
 app.get('/api/health', (req, res) => {

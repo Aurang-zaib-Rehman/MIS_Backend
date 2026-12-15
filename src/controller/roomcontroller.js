@@ -49,6 +49,19 @@ export async function createRoom(req, res, next) {
       return res.status(400).json({ status: 'error', message: 'Validation failed', errors });
     }
 
+    const dup = await pool.query(
+      `SELECT 1 FROM room
+        WHERE LOWER(TRIM(room_name)) = LOWER(TRIM($1))
+          AND COALESCE(LOWER(TRIM(building)), '') = COALESCE(LOWER(TRIM($2)), '')`,
+      [v.room_name, v.building ?? null]
+    );
+    if (dup.rows[0]) {
+      return res.status(409).json({
+        status: 'error',
+        message: 'A room with this name already exists in this block.',
+      });
+    }
+
     const { rows } = await pool.query(
       `INSERT INTO room (room_name, capacity, building)
        VALUES ($1, $2, $3)
@@ -96,6 +109,30 @@ export async function updateRoom(req, res, next) {
     const columns = Object.keys(v);
     if (columns.length === 0) {
       return res.status(400).json({ status: 'error', message: 'No fields to update' });
+    }
+
+    const current = await pool.query(
+      'SELECT room_name, building FROM room WHERE room_id = $1',
+      [id]
+    );
+    if (!current.rows[0]) {
+      return res.status(404).json({ status: 'error', message: 'Room not found' });
+    }
+
+    const nextName = v.room_name !== undefined ? v.room_name : current.rows[0].room_name;
+    const nextBuilding = v.building !== undefined ? v.building : current.rows[0].building;
+    const dup = await pool.query(
+      `SELECT 1 FROM room
+        WHERE LOWER(TRIM(room_name)) = LOWER(TRIM($1))
+          AND COALESCE(LOWER(TRIM(building)), '') = COALESCE(LOWER(TRIM($2)), '')
+          AND room_id <> $3`,
+      [nextName, nextBuilding ?? null, id]
+    );
+    if (dup.rows[0]) {
+      return res.status(409).json({
+        status: 'error',
+        message: 'A room with this name already exists in this block.',
+      });
     }
 
     // column names come from our own validated list above, never from the user

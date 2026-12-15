@@ -8,6 +8,7 @@ import {
   isValidDate,
   isValidUsername,
   isValidEmail,
+  isStrongPassword,
   deriveUsernameFromEmail,
   resolveUniqueUsername,
   generateTempPassword,
@@ -141,10 +142,8 @@ async function insertTeacherAccount(client, staffId, { email, password, username
     email: rows[0].email,
     role: rows[0].role,
     mustChangePassword: rows[0].must_change_password,
+    tempPassword: plainPassword, // shown ONLY this one time
   };
-  if (generated) {
-    account.tempPassword = plainPassword; // shown ONLY this one time
-  }
   return account;
 }
 
@@ -168,8 +167,8 @@ export async function createStaff(req, res, next) {
       errors.push('A valid email is required when creating a login account');
     }
     if (body.password !== undefined && body.password !== null && body.password !== '') {
-      if (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 128) {
-        errors.push('password must be 8 to 128 characters');
+      if (!isStrongPassword(body.password)) {
+        errors.push('password must be 8 to 128 characters and include uppercase, lowercase, and a number');
       }
     }
   }
@@ -476,10 +475,10 @@ export async function createStaffAccount(req, res, next) {
     });
   }
   if (password !== undefined && password !== null && password !== '') {
-    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+    if (!isStrongPassword(password)) {
       return res.status(400).json({
         status: 'error',
-        message: 'password must be 8 to 128 characters',
+        message: 'Password must be 8 to 128 characters and include uppercase, lowercase, and a number',
       });
     }
   }

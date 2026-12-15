@@ -37,10 +37,12 @@ CREATE UNIQUE INDEX uq_one_active_session ON academic_session ((true)) WHERE sta
 
 CREATE TABLE room (
     room_id    INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    room_name  VARCHAR(50) NOT NULL UNIQUE,
+    room_name  VARCHAR(50) NOT NULL,
     capacity   INT CHECK (capacity > 0),
     building   VARCHAR(100)
 );
+CREATE UNIQUE INDEX uq_room_name_building
+    ON room (LOWER(TRIM(room_name)), COALESCE(LOWER(TRIM(building)), ''));
 
 -- =====================================================================
 -- 2. PEOPLE  (guardian, staff/teacher, student)
@@ -121,6 +123,7 @@ CREATE TABLE user_account (
     password_changed_at    TIMESTAMPTZ,
     created_by             INT REFERENCES user_account(user_id),
     created_at             TIMESTAMPTZ NOT NULL DEFAULT now(),
+    profile_picture        TEXT,
     CONSTRAINT chk_role_link CHECK (
         (role = 'student' AND student_id IS NOT NULL AND staff_id IS NULL) OR
         (role = 'teacher' AND staff_id   IS NOT NULL AND student_id IS NULL) OR

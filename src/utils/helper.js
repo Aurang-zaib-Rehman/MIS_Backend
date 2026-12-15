@@ -36,6 +36,15 @@ export function isValidEmail(value) {
   return trimmed.length > 0 && trimmed.length <= 150 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
 }
 
+export function isStrongPassword(value) {
+  return (
+    typeof value === 'string' &&
+    value.length >= 8 &&
+    value.length <= 128 &&
+    /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,128}$/.test(value)
+  );
+}
+
 // Derives a safe [A-Za-z0-9._-]{3,50} username from an email prefix (with fallback).
 export function deriveUsernameFromEmail(email, fallback = 'user') {
   const localPart = typeof email === 'string' ? email.trim().toLowerCase().split('@')[0] || '' : '';

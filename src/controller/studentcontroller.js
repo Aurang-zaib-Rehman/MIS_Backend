@@ -8,6 +8,7 @@ import {
   isValidDate,
   isValidUsername,
   isValidEmail,
+  isStrongPassword,
   deriveUsernameFromEmail,
   resolveUniqueUsername,
   generateTempPassword,
@@ -196,8 +197,8 @@ export async function createStudent(req, res, next) {
       errors.push('A valid email is required when creating a login account');
     }
     if (body.password !== undefined && body.password !== null && body.password !== '') {
-      if (typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 128) {
-        errors.push('password must be 8 to 128 characters');
+      if (!isStrongPassword(body.password)) {
+        errors.push('password must be 8 to 128 characters and include uppercase, lowercase, and a number');
       }
     }
   }
@@ -269,10 +270,8 @@ export async function createStudent(req, res, next) {
         email: acc.rows[0].email,
         role: acc.rows[0].role,
         mustChangePassword: acc.rows[0].must_change_password,
+        tempPassword: plainPassword, // shown ONLY this one time
       };
-      if (generated) {
-        account.tempPassword = plainPassword; // shown ONLY this one time
-      }
     }
 
     const student = await fetchStudent(client, studentId);
@@ -535,8 +534,11 @@ export async function createStudentAccount(req, res, next) {
     return res.status(400).json({ status: 'error', message: 'A valid email address is required' });
   }
   if (password !== undefined && password !== null && password !== '') {
-    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
-      return res.status(400).json({ status: 'error', message: 'password must be 8 to 128 characters' });
+    if (!isStrongPassword(password)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Password must be 8 to 128 characters and include uppercase, lowercase, and a number',
+      });
     }
   }
   if (username !== undefined && username !== null && !isValidUsername(username)) {
@@ -587,15 +589,11 @@ export async function createStudentAccount(req, res, next) {
       email: acc.rows[0].email,
       role: acc.rows[0].role,
       mustChangePassword: acc.rows[0].must_change_password,
+      tempPassword: plainPassword, // shown ONLY this one time
     };
-    if (generated) {
-      account.tempPassword = plainPassword; // shown ONLY this one time
-    }
     res.status(201).json({
       status: 'success',
-      message: generated
-        ? 'Login account created. Give the temporary password to the student.'
-        : 'Login account created.',
+      message: 'Login account created. Share the credentials with the student.',
       data: { account },
     });
   } catch (err) {

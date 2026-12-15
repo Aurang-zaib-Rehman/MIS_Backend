@@ -12,6 +12,7 @@ Backend/database/
 ├── 02_create_schema_and_tables.sql    # Step 2: Extension, 38 tables, 4 sequences, 7 triggers, 5 views
 ├── 03_seed_initial_data.sql           # Step 3: Initial admin account (user_account) & baseline expense categories
 ├── 04_add_email_to_user_account.sql   # Migration: Idempotent upgrade adding user_account.email on existing DBs
+├── 06_room_block_uniqueness.sql       # Migration: Block-scoped room uniqueness & user_account.profile_picture
 └── README.md                          # Setup and verification guide
 ```
 
@@ -65,10 +66,12 @@ If your local `Madrassa` database was created **before** `user_account.email` wa
 
 ```powershell
 psql -U postgres -d Madrassa -f 04_add_email_to_user_account.sql
+psql -U postgres -d Madrassa -f 06_room_block_uniqueness.sql
 ```
 
-*(In pgAdmin 4, open the `Madrassa` Query Tool and execute `04_add_email_to_user_account.sql`.)*
-This adds `email VARCHAR(150) NOT NULL`, backfills existing rows with `lower(username) || '@madrassa.edu.pk'` (so `admin` becomes `admin@madrassa.edu.pk`), and creates the `uq_user_email_ci` unique index safely.
+*(In pgAdmin 4, open the `Madrassa` Query Tool and execute `04_add_email_to_user_account.sql` and `06_room_block_uniqueness.sql`.)*
+- `04_add_email_to_user_account.sql` adds `email VARCHAR(150) NOT NULL`, backfills existing rows with `lower(username) || '@madrassa.edu.pk'`, and creates `uq_user_email_ci`.
+- `06_room_block_uniqueness.sql` replaces global `room_room_name_key` with block-scoped `uq_room_name_building` (allowing the same room name in different blocks/buildings) and adds `user_account.profile_picture`.
 
 ### Alternative / Additional Admin Creation via Node CLI
 

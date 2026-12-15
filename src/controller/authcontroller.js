@@ -16,7 +16,8 @@ async function getUserProfile(userId) {
   const { rows } = await pool.query(
     `SELECT u.user_id, u.username, u.email, u.role, u.staff_id, u.student_id,
             u.must_change_password, u.last_login_at,
-            COALESCE(s.full_name, st.full_name) AS full_name
+            COALESCE(s.full_name, st.full_name) AS full_name,
+            COALESCE(u.profile_picture, s.profile_picture, st.profile_picture) AS profile_picture
        FROM user_account u
        LEFT JOIN staff   s  ON s.staff_id    = u.staff_id
        LEFT JOIN student st ON st.student_id = u.student_id
@@ -31,6 +32,7 @@ async function getUserProfile(userId) {
     email: u.email,
     role: u.role,
     fullName: u.full_name,
+    profilePicture: u.profile_picture || null,
     staffId: u.staff_id,
     studentId: u.student_id,
     mustChangePassword: u.must_change_password,
@@ -234,6 +236,58 @@ export async function changePassword(req, res, next) {
     });
 
     res.json({ status: 'success', message: 'Password changed successfully' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+const MAX_AVATAR_DATA_LENGTH = 180000;
+const DATA_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const HTTPS_IMAGE_RE = /^https:\/\/[^\s"'<>]{1,500}$/;
+
+// PATCH /api/auth/profile-picture
+export async function updateProfilePicture(req, res, next) {
+  try {
+    const raw = req.body ? req.body.profilePicture : undefined;
+
+    if (raw === undefined) {
+      return res.status(400).json({ status: 'error', message: 'profilePicture field is required' });
+    }
+
+    let nextValue = null;
+    if (raw !== null && raw !== '') {
+      if (typeof raw !== 'string') {
+        return res.status(400).json({ status: 'error', message: 'profilePicture must be an image string or null' });
+      }
+      const trimmed = raw.trim();
+      if (trimmed.length > MAX_AVATAR_DATA_LENGTH) {
+        return res.status(400).json({ status: 'error', message: 'Profile image is too large. Please upload a smaller image.' });
+      }
+      if (!DATA_IMAGE_RE.test(trimmed) && !HTTPS_IMAGE_RE.test(trimmed)) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Profile image must be a valid JPG, PNG, or WebP image',
+        });
+      }
+      nextValue = trimmed;
+    }
+
+    await pool.query(
+      'UPDATE user_account SET profile_picture = $2 WHERE user_id = $1',
+      [req.user.id, nextValue]
+    );
+
+    await writeAudit({
+      action: 'UPDATE_PROFILE_PICTURE',
+      entityType: 'user_account',
+      entityId: req.user.id,
+      performedBy: req.user.id,
+      newValue: { hasPicture: Boolean(nextValue) },
+      ip: req.ip,
+    });
+
+    const user = await getUserProfile(req.user.id);
+    res.json({ status: 'success', message: 'Profile photo updated', user });
   } catch (err) {
     next(err);
   }
