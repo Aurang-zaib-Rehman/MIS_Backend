@@ -98,3 +98,28 @@ export function getPagination(query) {
   if (limit > 100) limit = 100;
   return { page, limit, offset: (page - 1) * limit };
 }
+
+// Validates a positive 32-bit integer database ID (not a numeric string).
+export function isPositiveIntId(n) {
+  return Number.isInteger(n) && n > 0 && n <= 2147483647;
+}
+
+// Converts 'YYYY-MM' (or 'YYYY-MM-01') to 'YYYY-MM-01'; returns null if invalid.
+export function normalizeMonth(value) {
+  if (typeof value !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})(?:-01)?$/.exec(value.trim());
+  if (!m) return null;
+  const monthNum = Number(m[2]);
+  if (monthNum < 1 || monthNum > 12) return null;
+  return `${m[1]}-${m[2]}-01`;
+}
+
+// Validates non-negative marks with at most 2 decimal places.
+export function isMarks(v) {
+  return (
+    typeof v === 'number' &&
+    Number.isFinite(v) &&
+    v >= 0 &&
+    Math.round(v * 100) === v * 100
+  );
+}
