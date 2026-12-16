@@ -16,6 +16,40 @@ import {
 } from '../utils/helper.js';
 
 const STUDENT_STATUSES = ['Active', 'Suspended', 'Graduated', 'Withdrawn', 'Discontinued'];
+const MAX_DOCUMENT_DATA_LENGTH = 2200000; // ~1.5 MB binary encoded as base64 data URL
+const DOCUMENT_DATA_RE = /^data:(image\/(jpeg|jpg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/;
+
+function validateDocumentInput(doc, defaultType = 'Previous Certificate') {
+  if (!doc || typeof doc !== 'object') {
+    return { error: 'Document payload must be an object with fileDataUrl' };
+  }
+  const rawType = doc.documentType === undefined || doc.documentType === null || doc.documentType === ''
+    ? defaultType
+    : doc.documentType;
+  if (typeof rawType !== 'string' || rawType.trim().length < 1 || rawType.trim().length > 50) {
+    return { error: 'documentType must be 1 to 50 characters' };
+  }
+  const dataUrl = typeof doc.fileDataUrl === 'string' ? doc.fileDataUrl.trim() : '';
+  if (!dataUrl) {
+    return { error: 'fileDataUrl is required' };
+  }
+  if (dataUrl.length > MAX_DOCUMENT_DATA_LENGTH) {
+    return { error: 'Document file is too large (maximum 1.5 MB)' };
+  }
+  if (!DOCUMENT_DATA_RE.test(dataUrl)) {
+    return { error: 'Document must be a valid PDF, JPG, PNG, or WebP file' };
+  }
+  return { documentType: rawType.trim(), filePath: dataUrl };
+}
+
+const formatDocument = (r) => ({
+  id: r.document_id,
+  studentId: r.student_id,
+  documentType: r.document_type,
+  fileDataUrl: r.file_path,
+  uploadedBy: r.uploaded_by,
+  uploadedAt: r.uploaded_at,
+});
 
 // ---------- one query that gives the full student picture ----------
 const SELECT_STUDENT = `
@@ -25,11 +59,18 @@ const SELECT_STUDENT = `
          s.department_id, dep.department_name,
          g.guardian_id, g.guardian_cnic, g.full_name AS guardian_name,
          g.relationship, g.contact_number AS guardian_contact,
+         g.occupation AS guardian_occupation, g.address AS guardian_address,
+         ce.enrollment_id AS current_enrollment_id, ce.darja_id AS current_darja_id,
+         cd.darja_name AS current_darja_name, ce.session_id AS current_session_id,
+         cs.session_name AS current_session_name, ce.enrollment_date AS current_enrollment_date,
          u.user_id, u.username, u.email, u.is_active AS account_active,
          u.must_change_password, u.last_login_at
     FROM student s
     JOIN department dep ON dep.department_id = s.department_id
     JOIN guardian g     ON g.guardian_id = s.guardian_id
+    LEFT JOIN student_enrollment ce ON ce.student_id = s.student_id AND ce.status = 'Current'
+    LEFT JOIN darja cd              ON cd.darja_id = ce.darja_id
+    LEFT JOIN academic_session cs   ON cs.session_id = ce.session_id
     LEFT JOIN user_account u ON u.student_id = s.student_id`;
 
 function format(r) {
@@ -48,12 +89,24 @@ function format(r) {
     status: r.status,
     profilePicture: r.profile_picture,
     department: { id: r.department_id, name: r.department_name },
+    currentEnrollment: r.current_enrollment_id
+      ? {
+          id: r.current_enrollment_id,
+          darjaId: r.current_darja_id,
+          darjaName: r.current_darja_name,
+          sessionId: r.current_session_id,
+          sessionName: r.current_session_name,
+          enrollmentDate: r.current_enrollment_date,
+        }
+      : null,
     guardian: {
       id: r.guardian_id,
       cnic: r.guardian_cnic,
       fullName: r.guardian_name,
       relationship: r.relationship,
       contactNumber: r.guardian_contact,
+      occupation: r.guardian_occupation ?? null,
+      address: r.guardian_address ?? null,
     },
     account: r.user_id
       ? {
@@ -205,6 +258,32 @@ export async function createStudent(req, res, next) {
   if (body.username !== undefined && body.username !== null && !isValidUsername(body.username)) {
     errors.push('username must be 3 to 50 characters: letters, numbers, dot, dash or underscore');
   }
+
+  let requestedDarjaId = null;
+  if (body.darjaId !== undefined && body.darjaId !== null && body.darjaId !== '') {
+    if (!Number.isInteger(body.darjaId) || body.darjaId < 1 || body.darjaId > 2147483647) {
+      errors.push('darjaId must be a whole number');
+    } else {
+      requestedDarjaId = body.darjaId;
+    }
+  }
+
+  let requestedSessionId = null;
+  if (body.sessionId !== undefined && body.sessionId !== null && body.sessionId !== '') {
+    if (!Number.isInteger(body.sessionId) || body.sessionId < 1 || body.sessionId > 2147483647) {
+      errors.push('sessionId must be a whole number');
+    } else {
+      requestedSessionId = body.sessionId;
+    }
+  }
+
+  let validatedCertificate = null;
+  if (body.previousCertificate !== undefined && body.previousCertificate !== null) {
+    const docCheck = validateDocumentInput(body.previousCertificate, 'Previous Certificate');
+    if (docCheck.error) errors.push(docCheck.error);
+    else validatedCertificate = docCheck;
+  }
+
   if (errors.length) {
     return res.status(400).json({ status: 'error', message: 'Validation failed', errors });
   }
@@ -215,19 +294,46 @@ export async function createStudent(req, res, next) {
   try {
     await client.query('BEGIN');
 
+    // Optional Darja + Session validation before inserting rows
+    let resolvedSessionId = requestedSessionId;
+    if (requestedDarjaId) {
+      const dj = await client.query('SELECT darja_id, department_id FROM darja WHERE darja_id = $1', [requestedDarjaId]);
+      if (!dj.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ status: 'error', message: 'Selected darja does not exist' });
+      }
+      if (dj.rows[0].department_id !== sv.department_id) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ status: 'error', message: 'Selected darja does not belong to the selected department' });
+      }
+      if (!resolvedSessionId) {
+        const act = await client.query("SELECT session_id FROM academic_session WHERE status = 'Active' LIMIT 1");
+        if (!act.rows[0]) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ status: 'error', message: 'No active academic session found. Activate a session first.' });
+        }
+        resolvedSessionId = act.rows[0].session_id;
+      } else {
+        const ses = await client.query('SELECT session_id FROM academic_session WHERE session_id = $1', [resolvedSessionId]);
+        if (!ses.rows[0]) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ status: 'error', message: 'Selected academic session does not exist' });
+        }
+      }
+    }
+
     // 1) Guardian: reuse if this CNIC already exists (brothers share one guardian)
-    let guardianReused = false;
-    let ins = await client.query(
+    //    If new occupation/address is provided for an existing guardian, fill/update it cleanly.
+    const ins = await client.query(
       `INSERT INTO guardian (guardian_cnic, full_name, relationship, contact_number, occupation, address)
        VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (guardian_cnic) DO NOTHING
-       RETURNING guardian_id`,
+       ON CONFLICT (guardian_cnic) DO UPDATE
+          SET occupation = COALESCE(NULLIF(EXCLUDED.occupation, ''), guardian.occupation),
+              address    = COALESCE(NULLIF(EXCLUDED.address, ''), guardian.address)
+       RETURNING guardian_id, (xmax <> 0) AS reused`,
       [gv.guardian_cnic, gv.full_name, gv.relationship, gv.contact_number, gv.occupation ?? null, gv.address ?? null]
     );
-    if (!ins.rows[0]) {
-      guardianReused = true;
-      ins = await client.query('SELECT guardian_id FROM guardian WHERE guardian_cnic = $1', [gv.guardian_cnic]);
-    }
+    const guardianReused = Boolean(ins.rows[0].reused);
     const guardianId = ins.rows[0].guardian_id;
 
     // 2) Student
@@ -244,6 +350,24 @@ export async function createStudent(req, res, next) {
       ]
     );
     const studentId = st.rows[0].student_id;
+
+    // 2b) Initial Darja Enrollment (when darjaId provided during admission)
+    if (requestedDarjaId && resolvedSessionId) {
+      await client.query(
+        `INSERT INTO student_enrollment (student_id, darja_id, session_id, enrollment_date, status)
+         VALUES ($1, $2, $3, $4, 'Current')`,
+        [studentId, requestedDarjaId, resolvedSessionId, sv.admission_date]
+      );
+    }
+
+    // 2c) Optional Previous Certificate document
+    if (validatedCertificate) {
+      await client.query(
+        `INSERT INTO student_document (student_id, document_type, file_path, uploaded_by)
+         VALUES ($1, $2, $3, $4)`,
+        [studentId, validatedCertificate.documentType, validatedCertificate.filePath, req.user.id]
+      );
+    }
 
     // 3) Login account
     let account = null;
@@ -733,5 +857,68 @@ export async function changeStudentGuardian(req, res, next) {
     next(err);
   } finally {
     client.release();
+  }
+}
+
+// ---------- GET /api/students/:id/documents ----------
+export async function listStudentDocuments(req, res, next) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ status: 'error', message: 'Invalid student id' });
+
+    const exists = await pool.query('SELECT 1 FROM student WHERE student_id = $1', [id]);
+    if (!exists.rows[0]) return res.status(404).json({ status: 'error', message: 'Student not found' });
+
+    const { rows } = await pool.query(
+      `SELECT document_id, student_id, document_type, file_path, uploaded_by, uploaded_at
+         FROM student_document
+        WHERE student_id = $1
+        ORDER BY uploaded_at DESC, document_id DESC`,
+      [id]
+    );
+    res.json({ status: 'success', data: rows.map(formatDocument) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ---------- POST /api/students/:id/documents ----------
+// body: { documentType (default 'Previous Certificate'), fileDataUrl }
+export async function uploadStudentDocument(req, res, next) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ status: 'error', message: 'Invalid student id' });
+
+    const docCheck = validateDocumentInput(req.body || {}, 'Previous Certificate');
+    if (docCheck.error) {
+      return res.status(400).json({ status: 'error', message: docCheck.error });
+    }
+
+    const exists = await pool.query('SELECT 1 FROM student WHERE student_id = $1', [id]);
+    if (!exists.rows[0]) return res.status(404).json({ status: 'error', message: 'Student not found' });
+
+    const { rows } = await pool.query(
+      `INSERT INTO student_document (student_id, document_type, file_path, uploaded_by)
+       VALUES ($1, $2, $3, $4)
+       RETURNING document_id, student_id, document_type, file_path, uploaded_by, uploaded_at`,
+      [id, docCheck.documentType, docCheck.filePath, req.user.id]
+    );
+
+    await writeAudit({
+      action: 'UPLOAD_STUDENT_DOCUMENT',
+      entityType: 'student_document',
+      entityId: rows[0].document_id,
+      performedBy: req.user.id,
+      newValue: { studentId: id, documentType: docCheck.documentType },
+      ip: req.ip,
+    });
+
+    res.status(201).json({
+      status: 'success',
+      message: 'Document uploaded successfully',
+      data: formatDocument(rows[0]),
+    });
+  } catch (err) {
+    next(err);
   }
 }

@@ -9,6 +9,8 @@ import {
   createStudentAccount,
   updateStudentGuardian,
   changeStudentGuardian,
+  listStudentDocuments,
+  uploadStudentDocument,
 } from '../controller/studentcontroller.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 
@@ -25,5 +27,7 @@ router.patch('/:id/status', setStudentStatus);
 router.post('/:id/account', createStudentAccount);
 router.put('/:id/guardian', updateStudentGuardian);
 router.post('/:id/change-guardian', changeStudentGuardian);
+router.get('/:id/documents', listStudentDocuments);
+router.post('/:id/documents', uploadStudentDocument);
 
 export default router;

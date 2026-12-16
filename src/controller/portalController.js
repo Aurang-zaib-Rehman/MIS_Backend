@@ -227,7 +227,8 @@ export async function studentProfile(req, res, next) {
     const { rows } = await pool.query(
       `SELECT s.student_id, s.admission_no, s.full_name, s.date_of_birth, s.admission_date, s.current_address,
               s.permanent_address, s.cnic_form_b, s.contact_number, s.emergency_contact, s.status, s.profile_picture,
-              dep.department_name, g.full_name AS guardian_name, g.relationship, g.contact_number AS guardian_contact
+              dep.department_name, g.full_name AS guardian_name, g.relationship, g.contact_number AS guardian_contact,
+              g.occupation AS guardian_occupation, g.address AS guardian_address
          FROM student s
          JOIN department dep ON dep.department_id = s.department_id
          JOIN guardian g ON g.guardian_id = s.guardian_id
@@ -252,7 +253,13 @@ export async function studentProfile(req, res, next) {
         status: s.status,
         profilePicture: s.profile_picture,
         department: s.department_name,
-        guardian: { fullName: s.guardian_name, relationship: s.relationship, contactNumber: s.guardian_contact },
+        guardian: {
+          fullName: s.guardian_name,
+          relationship: s.relationship,
+          contactNumber: s.guardian_contact,
+          occupation: s.guardian_occupation ?? null,
+          address: s.guardian_address ?? null,
+        },
         currentEnrollment: enr
           ? {
               darja: { id: enr.darja_id, name: enr.darja_name },
