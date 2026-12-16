@@ -259,13 +259,14 @@ export async function createStudent(req, res, next) {
     errors.push('username must be 3 to 50 characters: letters, numbers, dot, dash or underscore');
   }
 
+  const rawDarjaId = body.darjaId !== undefined ? body.darjaId : body.student?.darjaId;
   let requestedDarjaId = null;
-  if (body.darjaId !== undefined && body.darjaId !== null && body.darjaId !== '') {
-    if (!Number.isInteger(body.darjaId) || body.darjaId < 1 || body.darjaId > 2147483647) {
-      errors.push('darjaId must be a whole number');
-    } else {
-      requestedDarjaId = body.darjaId;
-    }
+  if (rawDarjaId === undefined || rawDarjaId === null || rawDarjaId === '') {
+    errors.push('Department and Darja are required for student admission.');
+  } else if (!Number.isInteger(rawDarjaId) || rawDarjaId < 1 || rawDarjaId > 2147483647) {
+    errors.push('darjaId must be a whole number');
+  } else {
+    requestedDarjaId = rawDarjaId;
   }
 
   let requestedSessionId = null;
@@ -294,31 +295,29 @@ export async function createStudent(req, res, next) {
   try {
     await client.query('BEGIN');
 
-    // Optional Darja + Session validation before inserting rows
+    // Required Darja + Active Session validation before inserting rows
     let resolvedSessionId = requestedSessionId;
-    if (requestedDarjaId) {
-      const dj = await client.query('SELECT darja_id, department_id FROM darja WHERE darja_id = $1', [requestedDarjaId]);
-      if (!dj.rows[0]) {
+    const dj = await client.query('SELECT darja_id, department_id FROM darja WHERE darja_id = $1', [requestedDarjaId]);
+    if (!dj.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ status: 'error', message: 'Selected Darja does not exist.' });
+    }
+    if (dj.rows[0].department_id !== sv.department_id) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ status: 'error', message: 'Selected Darja does not belong to the chosen Department.' });
+    }
+    if (!resolvedSessionId) {
+      const act = await client.query("SELECT session_id FROM academic_session WHERE status = 'Active' LIMIT 1");
+      if (!act.rows[0]) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ status: 'error', message: 'Selected darja does not exist' });
+        return res.status(400).json({ status: 'error', message: 'An active academic session is required before admitting students.' });
       }
-      if (dj.rows[0].department_id !== sv.department_id) {
+      resolvedSessionId = act.rows[0].session_id;
+    } else {
+      const ses = await client.query('SELECT session_id FROM academic_session WHERE session_id = $1', [resolvedSessionId]);
+      if (!ses.rows[0]) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ status: 'error', message: 'Selected darja does not belong to the selected department' });
-      }
-      if (!resolvedSessionId) {
-        const act = await client.query("SELECT session_id FROM academic_session WHERE status = 'Active' LIMIT 1");
-        if (!act.rows[0]) {
-          await client.query('ROLLBACK');
-          return res.status(400).json({ status: 'error', message: 'No active academic session found. Activate a session first.' });
-        }
-        resolvedSessionId = act.rows[0].session_id;
-      } else {
-        const ses = await client.query('SELECT session_id FROM academic_session WHERE session_id = $1', [resolvedSessionId]);
-        if (!ses.rows[0]) {
-          await client.query('ROLLBACK');
-          return res.status(400).json({ status: 'error', message: 'Selected academic session does not exist' });
-        }
+        return res.status(400).json({ status: 'error', message: 'Selected academic session does not exist.' });
       }
     }
 
@@ -351,14 +350,12 @@ export async function createStudent(req, res, next) {
     );
     const studentId = st.rows[0].student_id;
 
-    // 2b) Initial Darja Enrollment (when darjaId provided during admission)
-    if (requestedDarjaId && resolvedSessionId) {
-      await client.query(
-        `INSERT INTO student_enrollment (student_id, darja_id, session_id, enrollment_date, status)
-         VALUES ($1, $2, $3, $4, 'Current')`,
-        [studentId, requestedDarjaId, resolvedSessionId, sv.admission_date]
-      );
-    }
+    // 2b) Mandatory Initial Darja Enrollment
+    await client.query(
+      `INSERT INTO student_enrollment (student_id, darja_id, session_id, enrollment_date, status)
+       VALUES ($1, $2, $3, $4, 'Current')`,
+      [studentId, requestedDarjaId, resolvedSessionId, sv.admission_date]
+    );
 
     // 2c) Optional Previous Certificate document
     if (validatedCertificate) {
