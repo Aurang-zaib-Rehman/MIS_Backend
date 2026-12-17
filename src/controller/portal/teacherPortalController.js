@@ -16,8 +16,12 @@ export async function teacherProfile(req, res, next) {
   try {
     if (!req.user.staffId) return noStaff(res);
     const { rows } = await pool.query(
-      `SELECT staff_id, full_name, cnic, contact_number, designation, hire_date, qualification, address, profile_picture, status
-         FROM staff WHERE staff_id = $1`,
+      `SELECT s.staff_id, s.full_name, s.cnic, s.contact_number, s.designation,
+              s.hire_date, s.qualification, s.address, s.status,
+              COALESCE(u.profile_picture, s.profile_picture) AS profile_picture
+         FROM staff s
+         LEFT JOIN user_account u ON u.staff_id = s.staff_id
+        WHERE s.staff_id = $1`,
       [req.user.staffId]
     );
     const s = rows[0];
@@ -32,7 +36,7 @@ export async function teacherProfile(req, res, next) {
         hireDate: s.hire_date,
         qualification: s.qualification,
         address: s.address,
-        profilePicture: s.profile_picture,
+        profilePicture: s.profile_picture || null,
         status: s.status,
       },
     });

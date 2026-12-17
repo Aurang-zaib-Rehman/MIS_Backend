@@ -18,12 +18,14 @@ export async function studentProfile(req, res, next) {
     if (!req.user.studentId) return noStudent(res);
     const { rows } = await pool.query(
       `SELECT s.student_id, s.admission_no, s.full_name, s.date_of_birth, s.admission_date, s.current_address,
-              s.permanent_address, s.cnic_form_b, s.contact_number, s.emergency_contact, s.status, s.profile_picture,
+              s.permanent_address, s.cnic_form_b, s.contact_number, s.emergency_contact, s.status,
+              COALESCE(u.profile_picture, s.profile_picture) AS profile_picture,
               dep.department_name, g.full_name AS guardian_name, g.relationship, g.contact_number AS guardian_contact,
               g.occupation AS guardian_occupation, g.address AS guardian_address
          FROM student s
          JOIN department dep ON dep.department_id = s.department_id
          JOIN guardian g ON g.guardian_id = s.guardian_id
+         LEFT JOIN user_account u ON u.student_id = s.student_id
         WHERE s.student_id = $1`,
       [req.user.studentId]
     );
@@ -43,7 +45,7 @@ export async function studentProfile(req, res, next) {
         contactNumber: s.contact_number,
         emergencyContact: s.emergency_contact,
         status: s.status,
-        profilePicture: s.profile_picture,
+        profilePicture: s.profile_picture || null,
         department: s.department_name,
         guardian: {
           fullName: s.guardian_name,

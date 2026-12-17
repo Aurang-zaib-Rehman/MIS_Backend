@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import pool from '../config/db.js';
 import { writeAudit } from '../audit/audit.js';
+import { withTransaction } from '../utils/dbTransaction.js';
 import { isValidEmail } from '../utils/helper.js';
 
 const MAX_FAILED_ATTEMPTS = 5; // wrong passwords before lock
@@ -272,10 +273,24 @@ export async function updateProfilePicture(req, res, next) {
       nextValue = trimmed;
     }
 
-    await pool.query(
-      'UPDATE user_account SET profile_picture = $2 WHERE user_id = $1',
-      [req.user.id, nextValue]
-    );
+    await withTransaction(async (client) => {
+      await client.query(
+        'UPDATE user_account SET profile_picture = $2 WHERE user_id = $1',
+        [req.user.id, nextValue]
+      );
+      if (req.user.staffId) {
+        await client.query(
+          'UPDATE staff SET profile_picture = $2 WHERE staff_id = $1',
+          [req.user.staffId, nextValue]
+        );
+      }
+      if (req.user.studentId) {
+        await client.query(
+          'UPDATE student SET profile_picture = $2 WHERE student_id = $1',
+          [req.user.studentId, nextValue]
+        );
+      }
+    });
 
     await writeAudit({
       action: 'UPDATE_PROFILE_PICTURE',
@@ -287,7 +302,11 @@ export async function updateProfilePicture(req, res, next) {
     });
 
     const user = await getUserProfile(req.user.id);
-    res.json({ status: 'success', message: 'Profile photo updated', user });
+    res.json({
+      status: 'success',
+      message: nextValue ? 'Profile photo updated' : 'Profile photo removed',
+      user,
+    });
   } catch (err) {
     next(err);
   }
