@@ -3,8 +3,7 @@ import {
   normalizeCnic,
   isValidPhone,
   isValidDate,
-  deriveUsernameFromEmail,
-  resolveUniqueUsername,
+  buildUniqueUsername,
   generateTempPassword,
 } from '../../utils/helper.js';
 
@@ -96,11 +95,11 @@ export function validateStaff(body, partial) {
 }
 
 // Makes a teacher login account inside an open transaction.
-export async function insertTeacherAccount(client, staffId, { email, password, username }, createdBy) {
+export async function insertTeacherAccount(client, staffId, { email, password, username, fullName }, createdBy) {
   const cleanEmail = email.trim().toLowerCase();
   const finalUsername = username
     ? username.trim()
-    : await resolveUniqueUsername(client, deriveUsernameFromEmail(cleanEmail, `teacher${staffId}`));
+    : await buildUniqueUsername(client, fullName, cleanEmail);
 
   const plainPassword = !password ? generateTempPassword() : password;
   const hash = await bcrypt.hash(plainPassword, 12);

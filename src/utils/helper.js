@@ -60,6 +60,20 @@ export function deriveUsernameFromEmail(email, fallback = 'user') {
   return safeFallback.length >= 3 ? safeFallback : `user_${Date.now().toString(36)}`;
 }
 
+// Derives a clean readable [a-z0-9._-] username from a person's full name (e.g. "Shayan Ali" -> "shayan.ali").
+export function deriveUsernameFromName(fullName, fallback = 'user') {
+  const cleaned = typeof fullName === 'string'
+    ? fullName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '.')
+        .replace(/^\.+|\.+$/g, '')
+        .slice(0, 42)
+    : '';
+  if (cleaned.length >= 3) return cleaned;
+  return deriveUsernameFromEmail(fallback, 'user');
+}
+
 // Ensures an auto-derived username does not collide with an existing user_account row.
 export async function resolveUniqueUsername(db, baseUsername) {
   const base = String(baseUsername).slice(0, 42);
@@ -73,6 +87,21 @@ export async function resolveUniqueUsername(db, baseUsername) {
     candidate = `${base}_${suffix}`;
   }
   return `${base.slice(0, 36)}_${Date.now().toString(36)}`;
+}
+
+// Builds a unique readable username from fullName (e.g. "Shayan Ali" -> "shayan.ali", "shayan.ali2").
+export async function buildUniqueUsername(db, fullName, fallbackPrefix = 'user') {
+  const base = deriveUsernameFromName(fullName, fallbackPrefix).slice(0, 42);
+  let candidate = base;
+  for (let suffix = 2; suffix <= 100; suffix++) {
+    const { rows } = await db.query(
+      'SELECT 1 FROM user_account WHERE lower(username) = lower($1)',
+      [candidate]
+    );
+    if (rows.length === 0) return candidate;
+    candidate = `${base}${suffix}`;
+  }
+  return `${base.slice(0, 36)}${Date.now().toString(36)}`;
 }
 
 // Random temporary password: 8 letters + 2 digits, mixed up. No confusing letters (I, l, O, 0, 1).

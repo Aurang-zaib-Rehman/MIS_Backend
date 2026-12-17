@@ -94,7 +94,7 @@ export async function createStaffAccount(req, res, next) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const s = await client.query('SELECT staff_id, status FROM staff WHERE staff_id = $1 FOR UPDATE', [id]);
+    const s = await client.query('SELECT staff_id, full_name, status FROM staff WHERE staff_id = $1 FOR UPDATE', [id]);
     if (!s.rows[0]) {
       await safeRollback(client);
       return res.status(404).json({ status: 'error', message: 'Staff member not found' });
@@ -107,7 +107,7 @@ export async function createStaffAccount(req, res, next) {
     const account = await insertTeacherAccount(
       client,
       id,
-      { email, password: password || null, username: username || null },
+      { email, password: password || null, username: username || null, fullName: s.rows[0].full_name },
       req.user.id
     );
     await client.query('COMMIT');

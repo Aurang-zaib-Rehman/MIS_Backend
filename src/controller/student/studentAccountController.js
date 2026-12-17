@@ -7,8 +7,7 @@ import {
   isValidUsername,
   isValidEmail,
   isStrongPassword,
-  deriveUsernameFromEmail,
-  resolveUniqueUsername,
+  buildUniqueUsername,
   generateTempPassword,
 } from '../../utils/helper.js';
 
@@ -35,7 +34,7 @@ export async function createStudentAccount(req, res, next) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const s = await client.query('SELECT student_id, admission_no, status FROM student WHERE student_id = $1 FOR UPDATE', [id]);
+    const s = await client.query('SELECT student_id, full_name, admission_no, status FROM student WHERE student_id = $1 FOR UPDATE', [id]);
     if (!s.rows[0]) {
       await safeRollback(client);
       return res.status(404).json({ status: 'error', message: 'Student not found' });
@@ -53,10 +52,9 @@ export async function createStudentAccount(req, res, next) {
     const cleanEmail = email.trim().toLowerCase();
     const plainPassword = !password ? generateTempPassword() : password;
     const hash = await bcrypt.hash(plainPassword, 12);
-    const baseUsername = s.rows[0].admission_no
-      ? s.rows[0].admission_no.toLowerCase()
-      : deriveUsernameFromEmail(cleanEmail, `student${id}`);
-    const finalUsername = username ? username.trim() : await resolveUniqueUsername(client, baseUsername);
+    const finalUsername = username
+      ? username.trim()
+      : await buildUniqueUsername(client, s.rows[0].full_name, cleanEmail);
 
     const acc = await client.query(
       `INSERT INTO user_account (username, email, password_hash, role, student_id, must_change_password, created_by)

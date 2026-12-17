@@ -60,7 +60,7 @@ export async function createStaff(req, res, next) {
       account = await insertTeacherAccount(
         client,
         staff.staff_id,
-        { email: body.email, password: body.password || null, username: body.username || null },
+        { email: body.email, password: body.password || null, username: body.username || null, fullName: staff.full_name },
         req.user.id
       );
     }

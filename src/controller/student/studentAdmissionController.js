@@ -7,8 +7,7 @@ import {
   isValidUsername,
   isValidEmail,
   isStrongPassword,
-  deriveUsernameFromEmail,
-  resolveUniqueUsername,
+  buildUniqueUsername,
   generateTempPassword,
 } from '../../utils/helper.js';
 import {
@@ -151,12 +150,9 @@ export async function createStudent(req, res, next) {
       const generated = !body.password;
       const plainPassword = generated ? generateTempPassword() : body.password;
       const hash = await bcrypt.hash(plainPassword, 12);
-      const baseUsername = sv.admission_no
-        ? sv.admission_no.toLowerCase()
-        : deriveUsernameFromEmail(cleanEmail, `student${studentId}`);
       const username = body.username
         ? body.username.trim()
-        : await resolveUniqueUsername(client, baseUsername);
+        : await buildUniqueUsername(client, sv.full_name, cleanEmail);
       const acc = await client.query(
         `INSERT INTO user_account (username, email, password_hash, role, student_id, must_change_password, created_by)
          VALUES ($1, $2, $3, 'student', $4, true, $5)
@@ -174,6 +170,18 @@ export async function createStudent(req, res, next) {
     }
 
     const student = await fetchStudent(client, studentId);
+    const courseRows = await client.query(
+      `SELECT course_id, subject_title, credit_hours
+         FROM course
+        WHERE darja_id = $1 AND status = 'Active'
+        ORDER BY subject_title`,
+      [requestedDarjaId]
+    );
+    const assignedCourses = courseRows.rows.map((c) => ({
+      id: c.course_id,
+      title: c.subject_title,
+      creditHours: c.credit_hours === null ? null : Number(c.credit_hours),
+    }));
     await client.query('COMMIT');
 
     await writeAudit({
@@ -202,7 +210,7 @@ export async function createStudent(req, res, next) {
           ? 'Student and login account created. Give the temporary password to the student.'
           : 'Student and login account created.'
         : 'Student created (no login account).',
-      data: { student, guardianReused, account },
+      data: { student, guardianReused, account, assignedCourses },
     });
   } catch (err) {
     await safeRollback(client);
